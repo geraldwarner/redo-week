@@ -16,9 +16,9 @@ Play it: https://geraldwarner.github.io/redo-week/
 Challenge links carry the mode, the round and your picks: `?mode=redo&round=3&vs=0212100112`.
 
 ## Ball Knowledge
-Each pick scores +1/+2/+3 if right and 0/-1/-3 if wrong, for just a guess/pretty sure/bet the house. A round of five
-is 39 + 4 x points, held to 0-99. The overall rating averages your last 10 rounds, kept in your
-browser. A round counts once, and how the sim plays out never matters.
+The play that dropped their chance to win the most is worth 20 points, the second-biggest drop
+10, anything else 0. A round of five is out of 100. The overall rating averages your last 10
+rounds, kept in your browser, and a round only counts once.
 
 ## Where the questions come from
 `scripts/build-questions.ts` picks from 2,001 one-score losses (2006-2012 and 2018-2025).

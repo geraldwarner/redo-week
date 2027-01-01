@@ -1,7 +1,7 @@
 import { Sim, rng, spot, type Event, type RawPool } from '../src/engine.ts'
 import { MOMENTS, playOut, scouting, table, type Moment } from '../src/moments.ts'
 import type { TeamStats } from '../src/teams.ts'
-import { BETS, TITLES, career, decode, encode, save, scoreOf, seenBefore, nextRound, titleOf, type Mode, type Pick as Guess } from './rating.ts'
+import { BETS, TITLES, career, decode, encode, playPoints, save, scoreOf, seenBefore, nextRound, titleOf, type Mode, type Pick as Guess } from './rating.ts'
 
 type Game = { us: string; them: string; at: boolean; when: string; score: [number, number] }
 type Kind = 'give' | 'td' | 'miss' | 'fg' | 'stop' | 'sack' | 'big' | 'conv'
@@ -75,7 +75,7 @@ function home() {
     <p>Six plays, one answer, five real games a round. Find out who actually knows ball.</p>
     ${me ? `<section class="rating"><div class="big num">${me.rating}</div><div><div class="big">${titleOf(me.rating)}</div><span class="soft">Ball Knowledge, last ${me.rounds === 1 ? 'round' : `${me.rounds} rounds`}</span></div></section>` : ''}
     <button class="go" id="play">${me ? 'Play the next round' : 'Play'}</button>
-    <p class="soft">${me ? '' : 'Finish a round to get your Ball Knowledge rating. '}Your rating only counts your picks and how sure you were, never luck.</p>`)
+    <p class="soft">${me ? '' : 'Finish a round to get your Ball Knowledge rating. '}The right play is worth 20 points. The second-biggest drop gets you 10. Five games, 100 points.</p>`)
   on('#play', () => void open('plays'))
 }
 
@@ -101,7 +101,7 @@ async function open(mode: Mode, round?: number) {
   const known = round !== undefined && round <= all.length
   const n = known ? round : nextRound(mode, all.length)
   // A friend's picks only mean something on the round they played.
-  rival = known && rival ? rival.map((g, i) => ({ ...g, points: BETS[g.bet][g.choice === all[n - 1][i].best ? 'win' : 'lose'] })) : null
+  rival = known && rival ? rival.map((g, i) => ({ ...g, points: mode === 'plays' ? pointsFor(plays![n - 1][i], g.choice) : BETS[g.bet][g.choice === all[n - 1][i].best ? 'win' : 'lose'] })) : null
   quiz(mode, n)
 }
 
@@ -118,7 +118,8 @@ function callsIntro() {
 }
 
 const bar = (left: string, right: string) => `<div class="bar"><button class="link" data-home>‹ Home</button><span>${left}</span><span>${right}</span></div>`
-const rivalNote = () => (rival ? `<p class="note">A friend scored ${scoreOf(rival.map(g => g.points))} here. Their picks show up after yours.</p>` : '')
+const pointsFor = (q: PlayQ, choice: number) => playPoints(q.o.map(p => p.cost), q.best, choice)
+const rivalNote = (mode: Mode = 'calls') => (rival ? `<p class="note">A friend scored ${scoreOf(mode, rival.map(g => g.points))} here. Their picks show up after yours.</p>` : '')
 const betRow = () => `<p><strong>How sure are you?</strong></p><div class="bets">${BETS.map((b, k) =>
   `<button class="opt" data-bet="${k}" aria-pressed="false"><strong>${b.label}</strong><span>${signed(b.win)} / ${b.lose}</span></button>`).join('')}</div>`
 
@@ -126,11 +127,11 @@ const betRow = () => `<p><strong>How sure are you?</strong></p><div class="bets"
 function quiz(mode: 'plays' | 'redo', round: number) {
   const picks: Guess[] = [], total = 5
   const ask = (i: number) => {
-    let choice = -1, bet = -1
+    let choice = -1, bet = mode === 'plays' ? 0 : -1
     const q = mode === 'plays' ? plays![round - 1][i] : redos![round - 1][i]
     show(`${bar(`${MODES[mode].name} #${round}`, `${i + 1} of ${total}`)}
-      ${i ? '' : rivalNote()}${mode === 'plays' ? playQuestion(q as PlayQ) : redoQuestion(q as RedoQ)}
-      ${betRow()}<button class="go" id="snap" disabled>Lock it in</button>`)
+      ${i ? '' : rivalNote(mode)}${mode === 'plays' ? playQuestion(q as PlayQ) : redoQuestion(q as RedoQ)}
+      ${mode === 'plays' ? '' : betRow()}<button class="go" id="snap" disabled>Lock it in</button>`)
     const refresh = () => {
       app.querySelectorAll<HTMLElement>('[data-opt]').forEach(el => el.setAttribute('aria-pressed', String(Number(el.dataset.opt) === choice)))
       app.querySelectorAll<HTMLElement>('[data-bet]').forEach(el => el.setAttribute('aria-pressed', String(Number(el.dataset.bet) === bet)))
@@ -139,10 +140,10 @@ function quiz(mode: 'plays' | 'redo', round: number) {
     on('[data-opt]', el => { choice = Number(el.dataset.opt); refresh() })
     on('[data-bet]', el => { bet = Number(el.dataset.bet); refresh() })
     on('#snap', () => {
-      const right = choice === q.best, points = right ? BETS[bet].win : BETS[bet].lose
+      const right = choice === q.best, points = mode === 'plays' ? pointsFor(q as PlayQ, choice) : right ? BETS[bet].win : BETS[bet].lose
       picks.push({ choice, bet, points })
-      const verdict = right ? 'You know ball' : bet === 2 ? 'Confidently wrong' : 'Not the one'
-      const head = `<div class="big result ${right ? 'W' : 'L'}">${verdict} ${signed(points)}</div>`
+      const verdict = right ? 'You know ball' : mode === 'plays' && points ? 'So close' : bet === 2 ? 'Confidently wrong' : 'Not the one'
+      const head = `<div class="big result ${right ? 'W' : mode === 'plays' && points ? 'C' : 'L'}">${verdict} ${signed(points)}</div>`
       const next = () => {
         app.insertAdjacentHTML('beforeend', `<button class="go" id="next">${i + 1 < total ? 'Next' : 'See your rating'}</button>`)
         on('#next', () => (i + 1 < total ? ask(i + 1) : done()))
@@ -155,7 +156,7 @@ function quiz(mode: 'plays' | 'redo', round: number) {
     })
   }
   const done = () => {
-    const key = `${mode}-${round}`, score = scoreOf(picks.map(p => p.points)), counted = !seenBefore(key)
+    const key = `${mode}-${round}`, score = scoreOf(mode, picks.map(p => p.points)), counted = !seenBefore(key)
     if (counted) save(key, score)
     summary(mode, round, picks, score, counted)
   }
@@ -240,7 +241,7 @@ function explain(q: PlayQ, choice: number) {
   }
   const clock = late ? ' And there was little time left to make up for it.' : b.q <= 2 ? ' It came early, but it still moved the game more than anything later.' : ''
   const move = (p: PlayQ['o'][number]) => `${pct(p.before)} to ${pct(p.after)}`
-  const trap = choice !== q.best ? `<p><strong>Your pick:</strong> the ${quarter(mine.q)} ${mine.t} play dropped it from ${move(mine)}. It hurt, but less.</p>`
+  const trap = choice !== q.best ? `<p><strong>Your pick:</strong> the ${quarter(mine.q)} ${mine.t} play dropped it from ${move(mine)}. ${pointsFor(q, choice) ? 'That was the second-biggest drop, so you get 10 points.' : 'It hurt, but less.'}</p>`
     : last !== b ? `<p><strong>Why not the last one?</strong> The ${quarter(last.q)} ${last.t} play only dropped it from ${move(last)}.</p>` : ''
   return `<section class="why"><h3>Why it's the ${quarter(b.q)} ${b.t} play</h3>
     <div class="swing"><div><span class="big">${pct(b.before)}</span>before</div><div aria-hidden="true" class="big">→</div><div><span class="big L">${pct(b.after)}</span>after</div></div>
@@ -316,10 +317,10 @@ function reel(names: { us: string; them: string }, start: [number, number], even
 const shareLink = (mode: Mode, round: number, picks: Guess[]) => `${location.origin}${location.pathname}?mode=${mode}&round=${round}&vs=${encode(picks)}`
 const ratingCard = (label: string, score: number, kinds: string[], extra = '') => `<div class="card"><div class="soft">${label}</div>
   <div class="big rec">${score}</div><div class="big" style="font-size:1.8rem">${titleOf(score)}</div>
-  <div class="grid">${kinds.map(k => `<div class="${k}">${k === 'right' ? '✓' : k === 'toss' ? '=' : '✗'}</div>`).join('')}</div>${extra}</div>`
-function versus(score: number) {
+  <div class="grid">${kinds.map(k => `<div class="${k}">${k === 'right' ? '✓' : k === 'toss' ? '~' : '✗'}</div>`).join('')}</div>${extra}</div>`
+function versus(mode: Mode, score: number) {
   if (!rival) return ''
-  const theirs = scoreOf(rival.map(g => g.points))
+  const theirs = scoreOf(mode, rival.map(g => g.points))
   return `<p class="note"><strong>${score > theirs ? 'You know more ball.' : score < theirs ? 'Your friend knows more ball.' : 'Dead even.'}</strong> You ${score}, friend ${theirs}.</p>`
 }
 function shareButton(text: string, link: string) {
@@ -335,16 +336,17 @@ function shareButton(text: string, link: string) {
 const squares = (kinds: string[]) => kinds.map(k => ({ right: '🟩', toss: '🟨', wrong: '🟥' })[k]).join('')
 
 function summary(mode: 'plays' | 'redo', round: number, picks: Guess[], score: number, counted: boolean) {
-  const kinds = picks.map(p => (p.points > 0 ? 'right' : 'wrong')), me = career()
+  const kinds = picks.map(p => (p.points === 10 ? 'toss' : p.points > 0 ? 'right' : 'wrong')), me = career()
+  const count = (k: string) => kinds.filter(x => x === k).length
   show(`${bar(`${MODES[mode].name} #${round}`, 'Final')}
-    ${ratingCard('Ball Knowledge, this round', score, kinds, `<div>${kinds.filter(k => k === 'right').length} of 5 right</div>`)}
-    ${versus(score)}
-    <p>${me ? `Your overall rating is <strong>${me.rating}, ${titleOf(me.rating)}</strong>.` : ''}${counted ? '' : ' You had already played this round, so it didn’t change your rating.'}</p>
+    ${ratingCard('Ball Knowledge, this round', score, kinds, `<div>${mode === 'plays' ? 'Out of 100. ' : ''}${count('right')} of 5 right${count('toss') ? `, ${count('toss')} close` : ''}</div>`)}
+    ${versus(mode, score)}
+    <p>${me && mode === 'plays' ? `Your overall rating is <strong>${me.rating}, ${titleOf(me.rating)}</strong>.` : ''}${counted ? '' : ' You had already played this round, so it didn’t change your rating.'}</p>
     <button class="go" id="share">Challenge a friend</button>
     <button class="plain" id="again">Next round</button>
     <p class="soft">Titles: ${TITLES.map(([min, t]) => `${t} ${min}+`).join(', ')}.</p>`)
   on('#again', () => { rival = null; void open(mode) })
-  shareButton(`${MODES[mode].name} #${round}: ${score}, ${titleOf(score)}\n${squares(kinds)}\nThink you know more ball?`, shareLink(mode, round, picks))
+  shareButton(`${MODES[mode].name} #${round}: ${score}${mode === 'plays' ? '/100' : ''}, ${titleOf(score)}\n${squares(kinds)}\nThink you know more ball?`, shareLink(mode, round, picks))
 }
 
 function decide(i: number, redo = false) {
@@ -433,13 +435,13 @@ function final() {
   const beat = MOMENTS.filter((m, i) => odds[m.id].odds[calls[i].choice] - odds[m.id].odds[m.real.choice] > TOSS_UP).map(m => m.coach)
   const picks = calls.map((c, i) => ({ choice: MOMENTS[i].options.findIndex(o => o.id === c.choice), bet: c.bet, points: c.points }))
   // The five calls never change, so only the first time through says anything about you.
-  const score = scoreOf(picks.map(p => p.points)), counted = !seenBefore('calls')
+  const score = scoreOf('calls', picks.map(p => p.points)), counted = !seenBefore('calls')
   if (counted) save('calls', score)
   const kinds = calls.map(c => c.kind)
   show(`${bar('Coaching Calls', `Run #${run}`)}
     ${ratingCard('Ball Knowledge, this round', score, kinds, `<div><strong>${record()}, ${finish}</strong></div>
       <div class="soft">${calls.map(c => letter(c.result) + (c.redone ? '*' : '')).join(' ')}${calls.some(c => c.redone) ? ' (* redone)' : ''}</div>`)}
-    ${versus(score)}
+    ${versus('calls', score)}
     <p>${beat.length ? `You made a better call than ${beat.join(' and ')}.` : 'You never made a better call than the real coach.'}${counted ? '' : ' You had already played these five, so your overall rating didn’t change.'}</p>
     <button class="go" id="share">Challenge a friend</button>
     <button class="plain" id="again">Play again with new luck</button>

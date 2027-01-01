@@ -127,3 +127,4 @@ dialog::backdrop { background: #000a; }
 .teamstats tbody th { font-weight: 400; color: var(--soft); }
 .teamstats td { font-weight: 700; width: 28%; }
 .stat { margin: .2rem 0; font-size: .95rem; }
+.result.C { color: color-mix(in srgb, var(--flag) 65%, var(--ink)); }
