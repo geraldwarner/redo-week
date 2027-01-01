@@ -1,0 +1,37 @@
+{
+ "manning": {
+  "odds": {
+   "go": 0.8401,
+   "punt": 0.7385
+  },
+  "convert": 0.6467564351703492
+ },
+ "overtime": {
+  "odds": {
+   "go": 0.4254,
+   "punt": 0.2889
+  },
+  "convert": 0.7173763757566859
+ },
+ "two": {
+  "odds": {
+   "two": 0.4796,
+   "kick": 0.4969
+  },
+  "convert": null
+ },
+ "kneel": {
+  "odds": {
+   "score": 0.9031,
+   "down": 0.9809
+  },
+  "convert": null
+ },
+ "mystery": {
+  "odds": {
+   "go": 0.1653,
+   "punt": 0.1072
+  },
+  "convert": 0.44254169007786315
+ }
+}

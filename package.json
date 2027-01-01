@@ -1,0 +1,13 @@
+{
+  "name": "redo-week",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "play": "node src/play.ts",
+    "validate": "node src/validate.ts",
+    "build-pool": "node scripts/build-pool.ts",
+    "build-odds": "node scripts/build-odds.ts",
+    "build-web": "node scripts/build-web.ts",
+    "serve": "python3 -m http.server 4173 -d docs"
+  }
+}
