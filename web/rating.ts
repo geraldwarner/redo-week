@@ -1,0 +1,44 @@
+// Ball Knowledge: picks and confidence only. Results of the sim never touch it.
+export type Mode = 'redo' | 'plays' | 'calls'
+export type Pick = { choice: number; bet: number; points: number }
+
+export const BETS = [{ win: 1, lose: 0, label: 'Safe' }, { win: 2, lose: -1, label: 'Sure' }, { win: 3, lose: -3, label: 'All in' }]
+export const TITLES: [number, string][] = [[90, 'Hall of Famer'], [80, 'Head Coach'], [65, 'Coordinator'], [50, 'Film Room'], [30, 'Armchair QB'], [0, 'Couch Coach']]
+export const titleOf = (score: number) => TITLES.find(([min]) => score >= min)![1]
+
+/** Five questions at -3 to +3 each. All in and right every time is a 99. */
+export const scoreOf = (points: number[]) => Math.max(0, Math.min(99, 39 + 4 * points.reduce((a, b) => a + b, 0)))
+
+const KEY = 'redo-week', RECENT = 10
+type Saved = { key: string; score: number }[]
+// Kept in memory too, so private browsing still works for one visit.
+let memory: Saved | null = null
+function read(): Saved {
+  if (memory) return memory
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? '[]')
+    memory = Array.isArray(raw) ? raw.filter(r => typeof r?.key === 'string' && Number.isFinite(r?.score)) : []
+  } catch { memory = [] }
+  return memory!
+}
+export function save(key: string, score: number) {
+  memory = [...read(), { key, score }]
+  try { localStorage.setItem(KEY, JSON.stringify(memory)) } catch { /* storage blocked */ }
+}
+export const seenBefore = (key: string) => read().some(r => r.key === key)
+export function career() {
+  const last = read().slice(-RECENT)
+  return last.length ? { rating: Math.round(last.reduce((a, r) => a + r.score, 0) / last.length), rounds: last.length } : null
+}
+export function nextRound(mode: Mode, total: number) {
+  for (let i = 1; i <= total; i++) if (!seenBefore(`${mode}-${i}`)) return i
+  return 1 + Math.floor(Math.random() * total)
+}
+
+/** Picks travel in the link as choice and bet digits, e.g. "0212100112". */
+export const encode = (picks: Pick[]) => picks.map(p => `${p.choice}${p.bet}`).join('')
+export function decode(code: string, choices: number): Pick[] | null {
+  if (!/^\d{10}$/.test(code)) return null
+  const picks = [0, 1, 2, 3, 4].map(i => ({ choice: Number(code[i * 2]), bet: Number(code[i * 2 + 1]), points: 0 }))
+  return picks.every(p => p.choice < choices && p.bet < BETS.length) ? picks : null
+}

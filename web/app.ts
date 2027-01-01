@@ -1,18 +1,26 @@
-import { rng, type Event, type RawPool } from '../src/engine.ts'
+import { Sim, rng, spot, type Event, type RawPool } from '../src/engine.ts'
 import { MOMENTS, playOut, scouting, table, type Moment } from '../src/moments.ts'
 import type { TeamStats } from '../src/teams.ts'
+import { BETS, TITLES, career, decode, encode, save, scoreOf, seenBefore, nextRound, titleOf, type Mode, type Pick as Guess } from './rating.ts'
+
+type Game = { us: string; them: string; at: boolean; when: string; score: [number, number] }
+type PlayQ = Game & { best: number; o: { q: number; t: string; m: number; kind: string; text: string; before: number; after: number; cost: number }[] }
+type Team = Game & { y: number; t: number; d: number; n: number; m: number; to: number; dto: number; p: number; end: string }
+type RedoQ = { best: number; o: Team[] }
 
 type Odds = Record<string, { odds: Record<string, number>; convert: number | null }>
 type Call = { choice: string; bet: number; points: number; kind: 'right' | 'toss' | 'wrong'; result: number; redone?: boolean }
 
 const app = document.getElementById('app')!
-const BETS = [{ win: 1, lose: 0, label: 'Safe' }, { win: 2, lose: -1, label: 'Sure' }, { win: 3, lose: -3, label: 'All in' }]
 // Options within two points are closer than the data can tell apart.
 const TOSS_UP = 0.02
 
-let pool: RawPool, teams: Record<string, TeamStats>, odds: Odds
+let pool: RawPool | undefined, plays: PlayQ[][] | undefined, redos: RedoQ[][] | undefined
+let teams: Record<string, TeamStats>, odds: Odds
 let run = 0
 let calls: Call[] = []
+/** A friend's picks from a challenge link, if this round came from one. */
+let rival: Guess[] | null = null
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
 const pct = (x: number) => `${Math.round(x * 100)}%`
@@ -26,7 +34,8 @@ function show(html: string) { app.innerHTML = html; window.scrollTo(0, 0) }
 const on = (sel: string, fn: (el: HTMLElement) => void) =>
   app.querySelectorAll<HTMLElement>(sel).forEach(el => el.addEventListener('click', () => fn(el)))
 
-const scoreboard = (m: Moment) => `
+type Board = { us: string; them: string; score: [number, number]; clock: string; down: string; ball: number }
+const scoreboard = (m: Board) => `
   <div class="board"><div class="bug"><div>${m.us}<b id="us">${m.score[0]}</b></div>
     <div class="mid"><div id="clock">${m.clock}</div><span id="down">${m.down}</span></div>
     <div>${m.them}<b id="them">${m.score[1]}</b></div></div>
@@ -46,23 +55,225 @@ function situation(m: Moment) {
       <div><dt>Timeouts</dt><dd>${m.outs[0]}<small> you</small> ${m.outs[1]}<small> them</small></dd></div></dl></section>`
 }
 
+const MODES: Record<Mode, { name: string; line: string }> = {
+  redo: { name: 'One Redo', line: 'Three teams needed a touchdown and lost. Give one of them another shot.' },
+  plays: { name: 'Find the Play', line: 'A real close loss. Which play cost them the most?' },
+  calls: { name: 'Coaching Calls', line: 'Five famous decisions. You are the coach.' },
+}
+
 function home() {
+  rival = null
+  history.replaceState(null, '', location.pathname)
+  const me = career()
   show(`<h1>Redo Week</h1>
-    <p>Five real NFL moments. You are the coach. Everything before your call really happened, and everything after it is played out with real plays.</p>
+    <p>Real NFL heartbreakers. Find out who actually knows ball.</p>
+    ${me ? `<section class="rating"><div class="big num">${me.rating}</div><div><div class="big">${titleOf(me.rating)}</div><span class="soft">Ball Knowledge, last ${me.rounds === 1 ? 'round' : `${me.rounds} rounds`}</span></div></section>` : ''}
+    ${(Object.keys(MODES) as Mode[]).map(k => `<button class="opt mode" data-mode="${k}"><strong>${MODES[k].name}</strong><span>${MODES[k].line}</span></button>`).join('')}
+    <p class="soft">${me ? '' : 'Finish a round to get your Ball Knowledge rating. '}Your rating only counts your picks and how sure you were, never luck.</p>`)
+  on('[data-mode]', el => open(el.dataset.mode as Mode))
+}
+
+/** Loads what a mode needs, then starts it. */
+async function open(mode: Mode, round?: number) {
+  show('<p class="loading">Loading real games…</p>')
+  try {
+    if (mode === 'plays') plays ??= await get('plays')
+    else pool ??= await get('pool')
+    if (mode === 'redo') redos ??= await get('redo')
+    if (mode === 'calls') [teams, odds] = await Promise.all([get('teams'), get('odds')])
+  } catch {
+    show('<h2>The games didn’t load</h2><p>Check your connection, then reload the page.</p>')
+    return
+  }
+  if (mode === 'calls') {
+    run = round ?? today()
+    calls = []
+    rival = rival && rival.map((g, i) => ({ ...g, points: judge(MOMENTS[i], MOMENTS[i].options[g.choice].id, g.bet).points }))
+    return callsIntro()
+  }
+  const all: { best: number }[][] = mode === 'plays' ? plays! : redos!
+  const known = round !== undefined && round <= all.length
+  const n = known ? round : nextRound(mode, all.length)
+  // A friend's picks only mean something on the round they played.
+  rival = known && rival ? rival.map((g, i) => ({ ...g, points: BETS[g.bet][g.choice === all[n - 1][i].best ? 'win' : 'lose'] })) : null
+  quiz(mode, n)
+}
+
+function callsIntro() {
+  show(`${bar('Coaching Calls', `Run #${run}`)}<h2>Coaching Calls</h2>
+    <p>Everything before your call really happened. Everything after it is played out with real plays.</p>
     <ul class="steps">
       <li><strong>Make the call.</strong> You're graded on the decision, so you can be right and still lose.</li>
       <li><strong>Bet on yourself.</strong> Safe, sure or all in.</li>
       <li><strong>Then it's Redo Week.</strong> Pick one game to play again, for a better record.</li>
     </ul>
-    <button class="go" id="start">Start coaching</button>
-    <p class="soft">Run #${run}. Friends on the same run get the same luck. Takes about 5 minutes.</p>`)
-  on('#start', () => { calls = []; decide(0) })
+    ${rivalNote()}<button class="go" id="start">Start coaching</button>`)
+  on('#start', () => decide(0))
+}
+
+const bar = (left: string, right: string) => `<div class="bar"><button class="link" data-home>‹ Home</button><span>${left}</span><span>${right}</span></div>`
+const rivalNote = () => (rival ? `<p class="note">A friend scored ${scoreOf(rival.map(g => g.points))} here. Their picks show up after yours.</p>` : '')
+const betRow = () => `<p><strong>How sure are you?</strong></p><div class="bets">${BETS.map((b, k) =>
+  `<button class="opt" data-bet="${k}" aria-pressed="false"><strong>${b.label}</strong><span>${signed(b.win)} / ${b.lose}</span></button>`).join('')}</div>`
+
+/** Find the Play and One Redo share everything but the question and the reveal. */
+function quiz(mode: 'plays' | 'redo', round: number) {
+  const picks: Guess[] = [], total = 5
+  const ask = (i: number) => {
+    let choice = -1, bet = -1
+    const q = mode === 'plays' ? plays![round - 1][i] : redos![round - 1][i]
+    show(`${bar(`${MODES[mode].name} #${round}`, `${i + 1} of ${total}`)}
+      ${i ? '' : rivalNote()}${mode === 'plays' ? playQuestion(q as PlayQ) : redoQuestion(q as RedoQ)}
+      ${betRow()}<button class="go" id="snap" disabled>Lock it in</button>`)
+    const refresh = () => {
+      app.querySelectorAll<HTMLElement>('[data-opt]').forEach(el => el.setAttribute('aria-pressed', String(Number(el.dataset.opt) === choice)))
+      app.querySelectorAll<HTMLElement>('[data-bet]').forEach(el => el.setAttribute('aria-pressed', String(Number(el.dataset.bet) === bet)))
+      ;(app.querySelector('#snap') as HTMLButtonElement).disabled = choice < 0 || bet < 0
+    }
+    on('[data-opt]', el => { choice = Number(el.dataset.opt); refresh() })
+    on('[data-bet]', el => { bet = Number(el.dataset.bet); refresh() })
+    on('#snap', () => {
+      const right = choice === q.best, points = right ? BETS[bet].win : BETS[bet].lose
+      picks.push({ choice, bet, points })
+      const head = `<div class="big result ${right ? 'W' : 'L'}">${right ? 'You know ball' : 'Nope'} ${signed(points)}</div>`
+      const next = () => {
+        app.insertAdjacentHTML('beforeend', `<button class="go" id="next">${i + 1 < total ? 'Next' : 'See your rating'}</button>`)
+        on('#next', () => (i + 1 < total ? ask(i + 1) : done()))
+      }
+      if (mode === 'plays') {
+        show(`${bar(`${MODES[mode].name} #${round}`, `${i + 1} of ${total}`)}${head}${playReveal(q as PlayQ, choice, rival?.[i]?.choice)}`)
+        next()
+      } else redoReveal(q as RedoQ, choice, round * 5 + i, `${bar(`${MODES[mode].name} #${round}`, `${i + 1} of ${total}`)}`, head, rival?.[i]?.choice, next)
+    })
+  }
+  const done = () => {
+    const key = `${mode}-${round}`, score = scoreOf(picks.map(p => p.points)), counted = !seenBefore(key)
+    if (counted) save(key, score)
+    summary(mode, round, picks, score, counted)
+  }
+  ask(0)
+}
+
+const margin = (m: number) => (m ? `${m > 0 ? 'Up' : 'Down'} ${Math.abs(m)}` : 'Tied')
+const quarter = (q: number) => (q > 4 ? 'OT' : `Q${q}`)
+const friendTag = (i: number, theirs?: number) => (i === theirs ? ' <em>Friend’s pick</em>' : '')
+
+const playQuestion = (q: PlayQ) => `<h2>${q.us} lost ${q.score[1]}-${q.score[0]}</h2>
+  <p class="place">${q.at ? 'at' : 'vs.'} ${q.them}, ${q.when}</p>
+  <p>Which play cost the ${q.us} the most?</p>
+  ${q.o.map((p, i) => `<button class="opt play" data-opt="${i}" aria-pressed="false"><small>${quarter(p.q)} ${p.t} · ${margin(p.m)}</small><strong>${p.kind}</strong><span>${esc(p.text)}</span></button>`).join('')}`
+
+function playReveal(q: PlayQ, choice: number, theirs?: number) {
+  const b = q.o[q.best]
+  return `<p>The ${q.us} had a ${pct(b.before)} chance to win before this one and ${pct(b.after)} after it.</p>
+    <div class="verdict odds">${q.o.map((p, i) => `<div class="row"><span><b>${quarter(p.q)} ${p.t} ${p.kind}</b>${i === choice ? ' (you)' : ''}${friendTag(i, theirs)}<br><small>${esc(p.text)}</small></span><b>-${Math.round(p.cost * 100)}</b></div>
+      <div class="meter"><i class="${i === q.best ? 'best' : ''}" style="width:${Math.min(100, p.cost * 130)}%"></i></div>`).join('')}</div>
+    <p class="soft">The number is how many points of win chance the play cost them.</p>`
+}
+
+const downText = (t: Team) => `${['1st', '2nd', '3rd', '4th'][t.d - 1]} & ${t.n >= t.y ? 'goal' : t.n}`
+const secs = (t: number) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`
+
+const redoQuestion = (q: RedoQ) => `<h2>Who gets the redo?</h2>
+  <p>All three needed a touchdown. All three lost. Who had the best chance to win from here? Each spot is in the other team’s territory.</p>
+  ${q.o.map((t, i) => `<button class="opt team" data-opt="${i}" aria-pressed="false"><small>${t.us} ${t.at ? 'at' : 'vs.'} ${t.them}, ${t.when}</small>
+    <strong>${downText(t)} at the ${t.y}</strong>
+    <span class="facts"><b>${secs(t.t)}</b> left <b>Down ${-t.m}</b> <b>${t.to}</b> timeout${t.to === 1 ? '' : 's'}</span></button>`).join('')}`
+
+function redoReveal(q: RedoQ, choice: number, seed: number, top: string, head: string, theirs: number | undefined, next: () => void) {
+  const t = q.o[choice], sim = new Sim(pool!)
+  sim.names = [t.us, t.them]
+  const events: Event[] = []
+  // At this point only the margin matters, so the board starts from the real margin.
+  const result = sim.finish({ off: 0, lead: t.m, yards: t.y, clock: t.t, outs: [t.to, t.dto], down: t.d, togo: Math.min(t.n, t.y) }, rng(seed * 7919 + choice), e => events.push(e))
+  show(`${top}<p>The ${t.us} get another shot.</p>${scoreboard({ us: t.us, them: t.them, score: [0, -t.m], clock: secs(t.t), down: downText(t), ball: 100 - t.y })}<ol class="log" id="log" aria-live="polite"></ol><button class="plain" id="skip">Skip to the end</button>`)
+  reel(t, [0, -t.m], events, log => {
+    log.insertAdjacentHTML('afterend', `<div id="end">${head}
+      <p>${result === 1 ? `Your redo worked. The ${t.us} win it this time.` : result === 0 ? `The ${t.us} lose again.` : 'It ends in a tie.'}</p>
+      <div class="verdict odds">${q.o.map((x, i) => `<div class="row"><span>${x.us}, ${downText(x)} at the ${x.y}${i === choice ? ' (you)' : ''}${friendTag(i, theirs)}</span><b>${pct(x.p)}</b></div>
+        <div class="meter"><i class="${i === q.best ? 'best' : ''}" style="width:${x.p * 100}%"></i></div>`).join('')}</div>
+      <p><strong>How that drive really ended:</strong> ${esc(t.end)} Final: ${t.them} ${t.score[1]}, ${t.us} ${t.score[0]}.</p></div>`)
+    next()
+    document.getElementById('end')!.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }, true)
+}
+
+/** Plays events into the log one at a time. relative = show margins, not real scores. */
+function reel(names: { us: string; them: string }, start: [number, number], events: Event[], finish: (log: HTMLElement, score: number[]) => void, relative = false) {
+  const $ = (id: string) => document.getElementById(id)!
+  const log = $('log'), score = [...start]
+  let n = 0, timer = 0, over = false
+  const paint = () => {
+    if (relative) { const d = score[0] - score[1]; $('us').textContent = margin(d); $('them').textContent = '' }
+    else { $('us').textContent = String(score[0]); $('them').textContent = String(score[1]) }
+  }
+  paint()
+  const end = () => { if (over) return; over = true; clearTimeout(timer); $('skip').remove(); finish(log, score) }
+  const step = () => {
+    if (n >= events.length) return end()
+    const e = events[n++]
+    if (e.lead !== undefined) {
+      const change = e.lead - (score[0] - score[1])
+      if (change > 0) score[0] += change
+      else score[1] -= change
+    }
+    paint()
+    $('clock').textContent = (e.ot ? 'OT ' : '') + clockText(e)
+    $('down').textContent = e.off === undefined ? '' : `${e.off ? names.them : names.us} ball`
+    if (e.ball !== undefined) $('ball').style.left = `${Math.min(100, Math.max(0, e.ball))}%`
+    if (e.off !== undefined) $('dir').textContent = e.off ? `← ${names.them} drive this way` : `${names.us} drive this way →`
+    log.insertAdjacentHTML('beforeend', `<li><time>${clockText(e)}</time><div${/[A-Z]{4,}/.test(e.text) ? ' class="hot"' : ''}>${esc(e.text)}${e.source ? `<small>Real play from ${source(e.source)}</small>` : ''}</div></li>`)
+  }
+  const tick = () => {
+    // Leaving the screen stops the reel.
+    if (!log.isConnected) return
+    step()
+    if (over) return
+    $('skip').scrollIntoView({ block: 'end', behavior: 'smooth' })
+    timer = window.setTimeout(tick, 1100)
+  }
+  on('#skip', () => { while (n < events.length) step(); end() })
+  tick()
+}
+
+const shareLink = (mode: Mode, round: number, picks: Guess[]) => `${location.origin}${location.pathname}?mode=${mode}&round=${round}&vs=${encode(picks)}`
+const ratingCard = (label: string, score: number, kinds: string[], extra = '') => `<div class="card"><div class="soft">${label}</div>
+  <div class="big rec">${score}</div><div class="big" style="font-size:1.8rem">${titleOf(score)}</div>
+  <div class="grid">${kinds.map(k => `<div class="${k}">${k === 'right' ? '✓' : k === 'toss' ? '=' : '✗'}</div>`).join('')}</div>${extra}</div>`
+function versus(score: number) {
+  if (!rival) return ''
+  const theirs = scoreOf(rival.map(g => g.points))
+  return `<p class="note"><strong>${score > theirs ? 'You know more ball.' : score < theirs ? 'Your friend knows more ball.' : 'Dead even.'}</strong> You ${score}, friend ${theirs}.</p>`
+}
+function shareButton(text: string, link: string) {
+  on('#share', async el => {
+    try {
+      if (navigator.share) await navigator.share({ text, url: link })
+      else { await navigator.clipboard.writeText(`${text}\n${link}`); el.textContent = 'Copied. Paste it to a friend.' }
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') el.textContent = "Couldn't share from this browser"
+    }
+  })
+}
+const squares = (kinds: string[]) => kinds.map(k => ({ right: '🟩', toss: '🟨', wrong: '🟥' })[k]).join('')
+
+function summary(mode: 'plays' | 'redo', round: number, picks: Guess[], score: number, counted: boolean) {
+  const kinds = picks.map(p => (p.points > 0 ? 'right' : 'wrong')), me = career()
+  show(`${bar(`${MODES[mode].name} #${round}`, 'Final')}
+    ${ratingCard('Ball Knowledge, this round', score, kinds, `<div>${kinds.filter(k => k === 'right').length} of 5 right</div>`)}
+    ${versus(score)}
+    <p>${me ? `Your overall rating is <strong>${me.rating}, ${titleOf(me.rating)}</strong>.` : ''}${counted ? '' : ' You had already played this round, so it didn’t change your rating.'}</p>
+    <button class="go" id="share">Challenge a friend</button>
+    <button class="plain" id="again">Next round</button>
+    <p class="soft">Titles: ${TITLES.map(([min, t]) => `${t} ${min}+`).join(', ')}.</p>`)
+  on('#again', () => { rival = null; void open(mode) })
+  shareButton(`${MODES[mode].name} #${round}: ${score}, ${titleOf(score)}\n${squares(kinds)}\nThink you know more ball?`, shareLink(mode, round, picks))
 }
 
 function decide(i: number, redo = false) {
   const m = MOMENTS[i], report = scouting(m, teams)
   let choice = '', bet = redo ? 0 : -1
-  show(`<div class="bar"><span>${redo ? 'Redo Week' : `Moment ${i + 1} of ${MOMENTS.length}`}</span><span>${m.date}</span></div>
+  show(`${bar(redo ? 'Redo Week' : `Moment ${i + 1} of ${MOMENTS.length}`, m.date)}
     <p class="coach">You are<strong>${m.coach}</strong>${m.us} head coach</p>
     ${scoreboard(m)}
     ${situation(m)}
@@ -70,8 +281,7 @@ function decide(i: number, redo = false) {
     <p>${m.setup}</p>
     ${report ? `<table class="stats"><tbody>${report.map(r => `<tr><td>${r.label}</td><td>${pct(r.value)}</td></tr>`).join('')}</tbody></table>` : ''}
     ${m.options.map(o => `<button class="opt" data-opt="${o.id}" aria-pressed="false"><strong>${o.label}</strong><span>${o.hint}</span></button>`).join('')}
-    ${redo ? '' : `<p><strong>How sure are you?</strong></p><div class="bets">${BETS.map((b, k) =>
-      `<button class="opt" data-bet="${k}" aria-pressed="false"><strong>${b.label}</strong><span>${signed(b.win)} / ${b.lose}</span></button>`).join('')}</div>`}
+    ${redo ? '' : betRow()}
     <button class="go" id="snap" disabled>Snap it</button>`)
   const refresh = () => {
     app.querySelectorAll('[data-opt]').forEach(el => el.setAttribute('aria-pressed', String((el as HTMLElement).dataset.opt === choice)))
@@ -93,48 +303,20 @@ function playback(i: number, choice: string, bet: number, redo: boolean) {
   const m = MOMENTS[i]
   // The run number fixes the luck. A redo gets fresh luck, but the same for everyone.
   const seed = Math.imul(run, 7919) + i * 101 + (redo ? 53 : 0)
-  const { result, events } = playOut(table(pool, teams, m), m, choice, rng(seed))
-  show(`<div class="bar"><span>You chose: ${optionOf(m, choice).label}</span><span>${redo ? 'Redo' : ''}</span></div>
+  const { result, events } = playOut(table(pool!, teams, m), m, choice, rng(seed))
+  show(`${bar(`You chose: ${optionOf(m, choice).label}`, redo ? 'Redo' : '')}
     ${scoreboard(m)}<ol class="log" id="log" aria-live="polite"></ol><button class="plain" id="skip">Skip to the end</button>`)
-  const $ = (id: string) => document.getElementById(id)!
-  const log = $('log'), score = [...m.score]
-  let n = 0, timer = 0
-  const step = () => {
-    if (n >= events.length) return finish()
-    const e = events[n++]
-    if (e.lead !== undefined) {
-      const change = e.lead - (score[0] - score[1])
-      if (change > 0) score[0] += change
-      else score[1] -= change
-    }
-    $('us').textContent = String(score[0])
-    $('them').textContent = String(score[1])
-    $('clock').textContent = (e.ot ? 'OT ' : '') + clockText(e)
-    $('down').textContent = e.off === undefined ? '' : `${e.off ? m.them : m.us} ball`
-    if (e.ball !== undefined) $('ball').style.left = `${Math.min(100, Math.max(0, e.ball))}%`
-    if (e.off !== undefined) $('dir').textContent = e.off ? `← ${m.them} drive this way` : `${m.us} drive this way →`
-    log.insertAdjacentHTML('beforeend', `<li><time>${clockText(e)}</time><div${/[A-Z]{4,}/.test(e.text) ? ' class="hot"' : ''}>${esc(e.text)}${e.source ? `<small>Real play from ${source(e.source)}</small>` : ''}</div></li>`)
-  }
-  const tick = () => {
-    step()
-    if (!$('skip')) return
-    $('skip').scrollIntoView({ block: 'end', behavior: 'smooth' })
-    timer = window.setTimeout(tick, 1100)
-  }
-  const finish = () => {
-    clearTimeout(timer)
-    $('skip').remove()
+  reel(m, m.score, events, (log, score) => {
     if (redo) calls[i] = { ...calls[i], result, redone: true }
     else calls[i] = { choice, bet, result, ...judge(m, choice, bet) }
+    const theirs = redo ? undefined : m.options[rival?.[i]?.choice ?? -1]
     log.insertAdjacentHTML('afterend', `<p class="big result ${letter(result)}">${result === 1 ? 'You win' : result === 0 ? 'You lose' : 'A tie'}</p>
       <p class="soft">Final: ${m.us} ${score[0]}, ${m.them} ${score[1]}</p>
-      ${redo ? '' : review(m, calls[i])}
+      ${redo ? '' : review(m, calls[i])}${theirs ? `<p class="note">Your friend chose “${theirs.label.toLowerCase()}”.</p>` : ''}
       <button class="go" id="next">${redo ? 'See your season' : i + 1 < MOMENTS.length ? 'Next moment' : 'On to Redo Week'}</button>`)
     on('#next', () => (redo ? final() : i + 1 < MOMENTS.length ? decide(i + 1) : redoWeek()))
     app.querySelector('.result')!.scrollIntoView({ block: 'start', behavior: 'smooth' })
-  }
-  on('#skip', () => { clearTimeout(timer); while (n < events.length) step(); finish() })
-  tick()
+  })
 }
 
 /** "2009_10_NE_IND" -> "NE at IND, 2009 week 10" */
@@ -162,52 +344,49 @@ const record = () => {
 function redoWeek() {
   const open = MOMENTS.map((m, i) => ({ m, i })).filter(({ i }) => calls[i].result !== 1)
   if (!open.length) return final()
-  show(`<h1>Redo Week</h1>
+  show(`${bar('Coaching Calls', `Run #${run}`)}<h1>Redo Week</h1>
     <p>You're ${record()}. Pick one game to play again. You can change your call, and the new result counts. Your decision points don't change.</p>
     ${open.map(({ m, i }) => `<button class="opt" data-i="${i}"><strong>${m.title}</strong><span>${m.us} vs. ${m.them}. You chose “${optionOf(m, calls[i].choice).label.toLowerCase()}” and ${calls[i].result ? 'tied' : 'lost'}.</span></button>`).join('')}`)
   on('[data-i]', el => decide(Number(el.dataset.i), true))
 }
 
 function final() {
-  const w = wins(), points = calls.reduce((a, c) => a + c.points, 0) + w
+  const w = wins()
   const finish = ['Missed the playoffs', 'Missed the playoffs', 'Missed the playoffs', 'Wild card', 'Division champs', 'First-round bye'][w]
   const beat = MOMENTS.filter((m, i) => odds[m.id].odds[calls[i].choice] - odds[m.id].odds[m.real.choice] > TOSS_UP).map(m => m.coach)
-  const link = `${location.origin}${location.pathname}?run=${run}`
-  const text = `Redo Week #${run}: ${record()}, ${points} pts\n${calls.map(c => ({ right: '🟩', toss: '🟨', wrong: '🟥' })[c.kind]).join('')}\n${calls.map(c => ({ W: '🏆', L: '❌', T: '➖' })[letter(c.result)]).join('')}\n${finish}`
-  show(`<div class="card"><div class="soft">Redo Week #${run}</div><div class="big rec">${record()}</div>
-      <div class="big" style="font-size:1.8rem">${finish}</div>
-      <div class="grid">${calls.map(c => `<div class="${c.kind}">${letter(c.result)}${c.redone ? '*' : ''}</div>`).join('')}</div>
-      <div>${points} points <span class="soft">(${points - w} for decisions, ${w} for wins)</span></div>
-      <div class="soft">Green: right call. Yellow: toss-up. Red: wrong call.${calls.some(c => c.redone) ? ' * redone.' : ''}</div></div>
-    <p>${beat.length ? `You made a better call than ${beat.join(' and ')}.` : 'You never made a better call than the real coach.'}</p>
-    <button class="go" id="share">Share with a friend</button>
+  const picks = calls.map((c, i) => ({ choice: MOMENTS[i].options.findIndex(o => o.id === c.choice), bet: c.bet, points: c.points }))
+  // The five calls never change, so only the first time through says anything about you.
+  const score = scoreOf(picks.map(p => p.points)), counted = !seenBefore('calls')
+  if (counted) save('calls', score)
+  const kinds = calls.map(c => c.kind)
+  show(`${bar('Coaching Calls', `Run #${run}`)}
+    ${ratingCard('Ball Knowledge, this round', score, kinds, `<div><strong>${record()}, ${finish}</strong></div>
+      <div class="soft">${calls.map(c => letter(c.result) + (c.redone ? '*' : '')).join(' ')}${calls.some(c => c.redone) ? ' (* redone)' : ''}</div>`)}
+    ${versus(score)}
+    <p>${beat.length ? `You made a better call than ${beat.join(' and ')}.` : 'You never made a better call than the real coach.'}${counted ? '' : ' You had already played these five, so your overall rating didn’t change.'}</p>
+    <button class="go" id="share">Challenge a friend</button>
     <button class="plain" id="again">Play again with new luck</button>
     <p class="soft">The odds come from 40,000 simulated endings per choice, using real plays from 2006 to 2012. They're good to a few points, not exact.</p>`)
-  on('#again', () => { run = 1000 + Math.floor(Math.random() * 9000); home() })
-  on('#share', async el => {
-    try {
-      if (navigator.share) await navigator.share({ text, url: link })
-      else { await navigator.clipboard.writeText(`${text}\n${link}`); el.textContent = 'Copied. Paste it to a friend.' }
-    } catch (err) {
-      if ((err as Error).name !== 'AbortError') el.textContent = "Couldn't share from this browser"
-    }
-  })
+  on('#again', () => { rival = null; run = 1000 + Math.floor(Math.random() * 9000); calls = []; callsIntro() })
+  shareButton(`Coaching Calls: ${score}, ${titleOf(score)}\n${squares(kinds)}\n${record()}, ${finish}\nThink you know more ball?`, shareLink('calls', run, picks))
 }
 
-async function start() {
-  const asked = Number(new URLSearchParams(location.search).get('run'))
-  run = Number.isInteger(asked) && asked > 0 && asked < 1e6 ? asked : today()
-  const get = async (f: string) => {
-    const res = await fetch(`data/${f}.json`)
-    if (!res.ok) throw new Error(`${f}: ${res.status}`)
-    return res.json()
-  }
-  try {
-    ;[pool, teams, odds] = await Promise.all([get('pool'), get('teams'), get('odds')])
-  } catch {
-    show('<h2>The playbook didn’t load</h2><p>Check your connection, then reload the page.</p>')
-    return
-  }
-  home()
+async function get(f: string) {
+  const res = await fetch(`data/${f}.json`)
+  if (!res.ok) throw new Error(`${f}: ${res.status}`)
+  return res.json()
+}
+
+app.addEventListener('click', e => { if ((e.target as HTMLElement).closest('[data-home]')) home() })
+
+const LINK_MODES: Mode[] = ['redo', 'plays', 'calls']
+function start() {
+  const q = new URLSearchParams(location.search)
+  // Links shared before there were three modes only had ?run=
+  const mode = q.has('run') ? 'calls' : LINK_MODES.find(m => m === q.get('mode'))
+  const round = Number(q.get('round') ?? q.get('run'))
+  if (!mode) return home()
+  rival = decode(q.get('vs') ?? '', mode === 'plays' ? 6 : mode === 'redo' ? 3 : 2)
+  void open(mode, Number.isInteger(round) && round > 0 && round < 1e6 ? round : undefined)
 }
 start()

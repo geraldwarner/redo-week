@@ -1,32 +1,17 @@
 // Distils nflverse play-by-play CSVs into the small pools the sim samples from.
 // Usage: node scripts/build-pool.ts <dir with pbp_YYYY.csv.gz>
-import { createReadStream, readdirSync, writeFileSync } from 'node:fs'
+import { readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createInterface } from 'node:readline'
-import { createGunzip } from 'node:zlib'
+import { readRows, type Row } from './csv.ts'
 
 const dir = process.argv[2]
 if (!dir) throw new Error('usage: node scripts/build-pool.ts <dir with pbp_YYYY.csv.gz>')
 
-type Row = Record<string, string>
 const COLS = ['game_id', 'home_team', 'season_type', 'posteam', 'qtr', 'down', 'ydstogo', 'yardline_100', 'half_seconds_remaining',
   'game_seconds_remaining', 'play_type', 'yards_gained', 'interception', 'fumble_lost', 'touchdown', 'td_team',
   'penalty', 'penalty_team', 'penalty_yards', 'first_down_penalty', 'score_differential', 'kick_distance',
   'field_goal_result', 'extra_point_result', 'two_point_conv_result', 'posteam_timeouts_remaining', 'defteam_timeouts_remaining',
   'timeout', 'result', 'epa', 'qb_kneel', 'qb_spike', 'pass', 'success', 'first_down', 'defteam', 'week']
-
-function parse(line: string): string[] {
-  const out: string[] = []
-  let cur = '', quoted = false
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i]
-    if (c === '"') { if (quoted && line[i + 1] === '"') { cur += c; i++ } else quoted = !quoted }
-    else if (c === ',' && !quoted) { out.push(cur); cur = '' }
-    else cur += c
-  }
-  out.push(cur)
-  return out
-}
 
 const num = (s: string) => Number(s || 0)
 const isSnap = (r: Row) => r.down !== '' && r.down !== 'NA' && ['run', 'pass', 'no_play', 'punt', 'field_goal', 'qb_kneel', 'qb_spike'].includes(r.play_type)
@@ -44,21 +29,8 @@ const tally = (key: string, stat: string, team: string, hit: boolean) => {
 let twoMade = 0, twoAll = 0, onsideGot = 0, onsideAll = 0, seen = 0
 let xpMade = 0, xpAll = 0
 
-for (const file of readdirSync(dir).filter(f => /^pbp_\d+\.csv\.gz$/.test(f)).sort()) {
-  const rl = createInterface({ input: createReadStream(join(dir, file)).pipe(createGunzip()), crlfDelay: Infinity })
-  let idx: number[] | null = null
-  const rows: Row[] = []
-  for await (const line of rl) {
-    const cells = parse(line)
-    if (!idx) {
-      idx = COLS.map(c => cells.indexOf(c))
-      const missing = COLS.filter((_, i) => idx![i] < 0)
-      if (missing.length) throw new Error(`${file} lacks columns: ${missing}`)
-      continue
-    }
-    rows.push(Object.fromEntries(COLS.map((c, i) => [c, cells[idx![i]]])))
-  }
-
+for (const file of readdirSync(dir).filter(f => /^pbp_20(0[6-9]|1[0-2])\.csv\.gz$/.test(f)).sort()) {
+  const rows = await readRows(join(dir, file), COLS)
   const season = Number(file.match(/\d{4}/)![0])
   for (const [year, week] of GAMES) if (year === season) for (const r of rows) {
     const key = `${year}-${week}`
