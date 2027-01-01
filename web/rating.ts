@@ -2,7 +2,7 @@
 export type Mode = 'redo' | 'plays' | 'calls'
 export type Pick = { choice: number; bet: number; points: number }
 
-export const BETS = [{ win: 1, lose: 0, label: 'Safe' }, { win: 2, lose: -1, label: 'Sure' }, { win: 3, lose: -3, label: 'All in' }]
+export const BETS = [{ win: 1, lose: 0, label: 'Just a guess' }, { win: 2, lose: -1, label: 'Pretty sure' }, { win: 3, lose: -3, label: 'Bet the house' }]
 export const TITLES: [number, string][] = [[90, 'Hall of Famer'], [80, 'Head Coach'], [65, 'Coordinator'], [50, 'Film Room'], [30, 'Armchair QB'], [0, 'Couch Coach']]
 export const titleOf = (score: number) => TITLES.find(([min]) => score >= min)![1]
 

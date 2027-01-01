@@ -4,7 +4,7 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 
 const at = (p: string) => new URL(`../${p}`, import.meta.url)
-const CODE = ['src/engine', 'src/teams', 'src/moments', 'web/rating', 'web/app'], PAGE = ['index.html', 'style.css'], DATA = ['pool', 'teams', 'odds', 'plays', 'redo']
+const CODE = ['src/engine', 'src/teams', 'src/moments', 'web/rating', 'web/app'], PAGE = ['index.html', 'style.css'], DATA = ['pool', 'teams', 'odds', 'plays', 'redo', 'box']
 // One fingerprint of everything shipped, added to every file address. Any change gets new addresses.
 const hash = createHash('sha256')
 for (const f of [...CODE.map(f => `${f}.ts`), ...PAGE.map(f => `web/${f}`), ...DATA.map(f => `data/${f}.json`)]) hash.update(readFileSync(at(f)))

@@ -1,7 +1,6 @@
-# Redo Week
+# Find the Play
 
-Real NFL heartbreakers. **Find the Play:** a real close loss, six plays. Which one cost them the
-most? Your picks feed a Ball Knowledge rating, and you can challenge a friend to the same round.
+A real close NFL loss, six plays. Which one dropped their chance to win the most? Your picks feed a Ball Knowledge rating, and you can challenge a friend to the same round.
 
 Two earlier modes, One Redo and Coaching Calls, are off the home page but still open from shared
 links (`?mode=redo&round=1`, `?mode=calls`).
@@ -17,7 +16,7 @@ Play it: https://geraldwarner.github.io/redo-week/
 Challenge links carry the mode, the round and your picks: `?mode=redo&round=3&vs=0212100112`.
 
 ## Ball Knowledge
-Each pick scores +1/+2/+3 if right and 0/-1/-3 if wrong, for safe/sure/all in. A round of five
+Each pick scores +1/+2/+3 if right and 0/-1/-3 if wrong, for just a guess/pretty sure/bet the house. A round of five
 is 39 + 4 x points, held to 0-99. The overall rating averages your last 10 rounds, kept in your
 browser. A round counts once, and how the sim plays out never matters.
 

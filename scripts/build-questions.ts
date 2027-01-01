@@ -4,14 +4,16 @@ import { readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Sim, rng, type Rng } from '../src/engine.ts'
 import { load } from '../src/load.ts'
+import { BOX_COLS, box } from './box.ts'
 import { readRows, type Row } from './csv.ts'
+import { WORD_COLS, say } from './words.ts'
 
 const dir = process.argv[2]
 if (!dir) throw new Error('usage: node scripts/build-questions.ts <dir with pbp_YYYY.csv.gz>')
-const COLS = ['game_id', 'season_type', 'home_team', 'away_team', 'home_score', 'away_score', 'result', 'posteam', 'fixed_drive', 'qtr', 'time',
+const COLS = [...new Set(['game_id', 'season_type', 'home_team', 'away_team', 'home_score', 'away_score', 'result', 'posteam', 'fixed_drive', 'qtr', 'time',
   'game_seconds_remaining', 'down', 'ydstogo', 'yardline_100', 'play_type', 'yards_gained', 'score_differential', 'wp', 'wpa', 'vegas_wpa',
   'interception', 'fumble_lost', 'touchdown', 'td_team', 'field_goal_result', 'fourth_down_failed', 'penalty', 'sack', 'first_down',
-  'posteam_timeouts_remaining', 'defteam_timeouts_remaining', 'desc']
+  'posteam_timeouts_remaining', 'defteam_timeouts_remaining', 'desc', ...WORD_COLS, ...BOX_COLS])]
 const num = (s: string) => (s === '' || s === 'NA' ? 0 : Number(s))
 const NAMES: Record<string, string> = { ARI: 'Cardinals', ATL: 'Falcons', BAL: 'Ravens', BUF: 'Bills', CAR: 'Panthers', CHI: 'Bears', CIN: 'Bengals', CLE: 'Browns', DAL: 'Cowboys', DEN: 'Broncos', DET: 'Lions', GB: 'Packers', HOU: 'Texans', IND: 'Colts', JAX: 'Jaguars', KC: 'Chiefs', LA: 'Rams', LAC: 'Chargers', LV: 'Raiders', MIA: 'Dolphins', MIN: 'Vikings', NE: 'Patriots', NO: 'Saints', NYG: 'Giants', NYJ: 'Jets', PHI: 'Eagles', PIT: 'Steelers', SEA: 'Seahawks', SF: '49ers', TB: 'Buccaneers', TEN: 'Titans', WAS: 'Washington' }
 const name = (t: string) => { if (!NAMES[t]) throw new Error(`unknown team ${t}`); return NAMES[t] }
@@ -56,8 +58,7 @@ function balance<T>(qs: { o: T[]; best: T }[], rules: Rules<T>, cap: number, all
 }
 
 // ---- Find the Play: which real play cost the losing team the most win chance?
-const LABEL = { give: 'Turnover', td: 'Touchdown allowed', miss: 'Missed field goal', fg: 'Field goal allowed', stop: 'Stopped on 4th down', sack: 'Sacked', big: 'Big play allowed', conv: 'Conversion allowed' }
-type P = { i: number; kind: keyof typeof LABEL; cost: number; vegas: number; before: number; m: number; r: Row; g: string }
+type P = { i: number; kind: 'give' | 'td' | 'miss' | 'fg' | 'stop' | 'sack' | 'big' | 'conv'; cost: number; vegas: number; before: number; m: number; r: Row; g: string }
 const playQs: { o: P[]; best: P }[] = []
 for (const [g, rows] of games) {
   const { code: us } = info(rows)
@@ -157,14 +158,22 @@ function rounds<T extends { g: string }>(qs: { o: T[]; best: T }[], seed: number
   return out
 }
 const two = (x: number) => Math.round(x * 100) / 100
-const playOut = rounds(plays, 11).map(round => round.map(q => {
-  const { us, them, at, when, score } = info(games.get(q.best.g)!)
+const unclear: string[] = []
+const playRounds = rounds(plays, 11)
+const playOut = playRounds.map(round => round.map(q => {
+  const rows = games.get(q.best.g)!, { code, us, them, at, when, score } = info(rows)
+  const other = rows[0].home_team === code ? rows[0].away_team : rows[0].home_team
   return { us, them, at, when, score, best: q.o.indexOf(q.best), o: q.o.map(p => {
+    const { text, plain } = say(p.r, code, other, name, tidy(p.r.desc))
+    if (!plain) unclear.push(text)
+    // Where the other team took over, in yards from the end zone they attack.
+    const next = rows.slice(p.i + 1).find(r => r.down !== '' && r.down !== 'NA')
+    const spot = next && next.posteam === other && (next.qtr === p.r.qtr || (p.r.qtr !== '2' && p.r.qtr !== '4')) ? num(next.yardline_100) : null
     const before = two(p.before), after = two(Math.max(0, p.before - p.cost))
     return {
-      q: num(p.r.qtr), t: p.r.time.replace(/^0/, ''), m: p.m, kind: LABEL[p.kind], text: tidy(p.r.desc), before, after, cost: two(before - after),
+      q: num(p.r.qtr), t: p.r.time.replace(/^0/, ''), m: p.m, kind: p.kind, pick: p.r.interception === '1', text, before, after, cost: two(before - after),
       // The spot before the snap: who had it, yards to that team's end zone, down and distance.
-      ours: p.r.posteam === info(games.get(p.g)!).code, y: num(p.r.yardline_100), d: num(p.r.down), n: num(p.r.ydstogo),
+      ours: p.r.posteam === code, spot, y: num(p.r.yardline_100), d: num(p.r.down), n: num(p.r.ydstogo),
       end: num(p.r.yardline_100) - num(p.r.yards_gained),
       back: p.kind === 'give' && p.r.touchdown === '1' && p.r.td_team !== p.r.posteam,
     }
@@ -177,3 +186,10 @@ const redoOut = rounds(firm, 12).map(round => round.map(q => ({
 console.log('\nrounds', { plays: playOut.length, redo: redoOut.length })
 writeFileSync(new URL('../data/plays.json', import.meta.url), JSON.stringify(playOut))
 writeFileSync(new URL('../data/redo.json', import.meta.url), JSON.stringify(redoOut))
+const boxes = playRounds.map(round => round.map(q => {
+  const rows = games.get(q.best.g)!, { code } = info(rows)
+  return box(rows, code, rows[0].home_team === code ? rows[0].away_team : rows[0].home_team)
+}))
+console.log('box scores that do not add up', boxes.flat().filter(b => !b).length, '| plays using official text', unclear.length, 'of', playOut.flat().length * 6)
+writeFileSync(new URL('../data/box.json', import.meta.url), JSON.stringify(boxes))
+if (process.argv.includes('--show')) console.log(unclear.slice(0, 25).join('\n'))

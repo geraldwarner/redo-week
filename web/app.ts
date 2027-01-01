@@ -4,7 +4,9 @@ import type { TeamStats } from '../src/teams.ts'
 import { BETS, TITLES, career, decode, encode, save, scoreOf, seenBefore, nextRound, titleOf, type Mode, type Pick as Guess } from './rating.ts'
 
 type Game = { us: string; them: string; at: boolean; when: string; score: [number, number] }
-type PlayQ = Game & { best: number; o: { q: number; t: string; m: number; kind: string; text: string; before: number; after: number; cost: number; ours: boolean; y: number; d: number; n: number; end: number; back: boolean }[] }
+type Kind = 'give' | 'td' | 'miss' | 'fg' | 'stop' | 'sack' | 'big' | 'conv'
+type Side = { line: number[]; yards: number; pass: number; rush: number; firsts: number; third: [number, number]; lost: number; sacked: number; flags: [number, number]; passing: string[]; rushing: string[]; receiving: string[] }
+type PlayQ = Game & { best: number; o: { q: number; t: string; m: number; kind: Kind; pick: boolean; spot: number | null; text: string; before: number; after: number; cost: number; ours: boolean; y: number; d: number; n: number; end: number; back: boolean }[] }
 type Team = Game & { y: number; t: number; d: number; n: number; m: number; to: number; dto: number; p: number; end: string }
 type RedoQ = { best: number; o: Team[] }
 
@@ -17,7 +19,7 @@ const app = document.getElementById('app')!
 // Options within two points are closer than the data can tell apart.
 const TOSS_UP = 0.02
 
-let pool: RawPool | undefined, plays: PlayQ[][] | undefined, redos: RedoQ[][] | undefined
+let pool: RawPool | undefined, plays: PlayQ[][] | undefined, redos: RedoQ[][] | undefined, boxes: [Side, Side][][] | undefined
 let teams: Record<string, TeamStats>, odds: Odds
 let run = 0
 let calls: Call[] = []
@@ -60,7 +62,7 @@ function situation(m: Moment) {
 // Only Find the Play is on the home page. The other two still open from links people already shared.
 const MODES: Record<Mode, { name: string; line: string }> = {
   redo: { name: 'One Redo', line: 'Three teams needed a touchdown and lost. Give one of them another shot.' },
-  plays: { name: 'Find the Play', line: 'A real close loss. Which play cost them the most?' },
+  plays: { name: 'Find the Play', line: 'A real close loss. Find the play that dropped their chance to win the most.' },
   calls: { name: 'Coaching Calls', line: 'Five famous decisions. You are the coach.' },
 }
 
@@ -68,11 +70,10 @@ function home() {
   rival = null
   history.replaceState(null, '', location.pathname)
   const me = career()
-  show(`<h1>Redo Week</h1>
-    <p>Real NFL heartbreakers. Find out who actually knows ball.</p>
+  show(`<h1>Find the Play</h1>
+    <p class="lead">${MODES.plays.line}</p>
+    <p>Six plays, one answer, five real games a round. Find out who actually knows ball.</p>
     ${me ? `<section class="rating"><div class="big num">${me.rating}</div><div><div class="big">${titleOf(me.rating)}</div><span class="soft">Ball Knowledge, last ${me.rounds === 1 ? 'round' : `${me.rounds} rounds`}</span></div></section>` : ''}
-    <h2>${MODES.plays.name}</h2>
-    <p>${MODES.plays.line} Five games a round.</p>
     <button class="go" id="play">${me ? 'Play the next round' : 'Play'}</button>
     <p class="soft">${me ? '' : 'Finish a round to get your Ball Knowledge rating. '}Your rating only counts your picks and how sure you were, never luck.</p>`)
   on('#play', () => void open('plays'))
@@ -109,7 +110,7 @@ function callsIntro() {
     <p>Everything before your call really happened. Everything after it is played out with real plays.</p>
     <ul class="steps">
       <li><strong>Make the call.</strong> You're graded on the decision, so you can be right and still lose.</li>
-      <li><strong>Bet on yourself.</strong> Safe, sure or all in.</li>
+      <li><strong>Bet on yourself.</strong> Just a guess, pretty sure or bet the house.</li>
       <li><strong>Then it's Redo Week.</strong> Pick one game to play again, for a better record.</li>
     </ul>
     ${rivalNote()}<button class="go" id="start">Start coaching</button>`)
@@ -140,13 +141,15 @@ function quiz(mode: 'plays' | 'redo', round: number) {
     on('#snap', () => {
       const right = choice === q.best, points = right ? BETS[bet].win : BETS[bet].lose
       picks.push({ choice, bet, points })
-      const head = `<div class="big result ${right ? 'W' : 'L'}">${right ? 'You know ball' : 'Nope'} ${signed(points)}</div>`
+      const verdict = right ? 'You know ball' : bet === 2 ? 'Confidently wrong' : 'Not the one'
+      const head = `<div class="big result ${right ? 'W' : 'L'}">${verdict} ${signed(points)}</div>`
       const next = () => {
         app.insertAdjacentHTML('beforeend', `<button class="go" id="next">${i + 1 < total ? 'Next' : 'See your rating'}</button>`)
         on('#next', () => (i + 1 < total ? ask(i + 1) : done()))
       }
       if (mode === 'plays') {
         show(`${bar(`${MODES[mode].name} #${round}`, `${i + 1} of ${total}`)}${head}${playReveal(q as PlayQ, choice, rival?.[i]?.choice)}`)
+        on('#box', () => void showBox(q as PlayQ, round - 1, i))
         next()
       } else redoReveal(q as RedoQ, choice, round * 5 + i, `${bar(`${MODES[mode].name} #${round}`, `${i + 1} of ${total}`)}`, head, rival?.[i]?.choice, next)
     })
@@ -159,21 +162,51 @@ function quiz(mode: 'plays' | 'redo', round: number) {
   ask(0)
 }
 
+/** Opens the real box score on top of the page. */
+async function showBox(q: PlayQ, round: number, i: number) {
+  const dialog = document.createElement('dialog')
+  dialog.innerHTML = `<div class="boxhead"><h2>Box score</h2><button class="link" data-close>Close</button></div><div id="boxbody"><p class="soft">Loading…</p></div>`
+  // Inside app, so leaving the question removes it.
+  app.append(dialog)
+  dialog.addEventListener('close', () => dialog.remove())
+  dialog.addEventListener('click', e => { if (e.target === dialog || (e.target as HTMLElement).closest('[data-close]')) dialog.close() })
+  dialog.showModal()
+  const body = dialog.querySelector('#boxbody')!
+  try { boxes ??= await get('box') } catch { body.innerHTML = '<p>The box score didn’t load. Close this and try again.</p>'; return }
+  const [us, them] = boxes![round][i], n = us.line.length - 1
+  const row = (name: string, f: (s: Side) => string | number) => `<tr><td>${f(us)}</td><th scope="row">${name}</th><td>${f(them)}</td></tr>`
+  const people = (name: string, s: Side) => `<h3>${name}</h3>${(['passing', 'rushing', 'receiving'] as const).map(k => s[k].map(p => `<p class="stat">${esc(p)}</p>`).join('')).join('')}`
+  body.innerHTML = `<p class="soft">${q.us} ${q.at ? 'at' : 'vs.'} ${q.them}, ${q.when}</p>
+    <div class="scroll"><table class="linescore"><thead><tr><th></th>${us.line.map((_, k) => `<th>${k === n ? 'Final' : k > 3 ? 'OT' : k + 1}</th>`).join('')}</tr></thead>
+      <tbody>${[[q.us, us], [q.them, them]].map(([name, s]) => `<tr><th scope="row">${name as string}</th>${(s as Side).line.map(x => `<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    <table class="teamstats"><thead><tr><th>${q.us}</th><th></th><th>${q.them}</th></tr></thead><tbody>
+      ${row('Total yards', s => s.yards)}${row('Passing', s => s.pass)}${row('Rushing', s => s.rush)}${row('First downs', s => s.firsts)}
+      ${row('3rd downs', s => `${s.third[0]}/${s.third[1]}`)}${row('Turnovers', s => s.lost)}${row('Times sacked', s => s.sacked)}${row('Penalties', s => `${s.flags[0]} for ${s.flags[1]}`)}</tbody></table>
+    ${people(q.us, us)}${people(q.them, them)}
+    <p class="soft">Added up from the play-by-play, so a few numbers can differ slightly from the official box score.</p>`
+}
+
 const margin = (m: number) => (m ? `${m > 0 ? 'Up' : 'Down'} ${Math.abs(m)}` : 'Tied')
 const quarter = (q: number) => (q > 4 ? 'OT' : `Q${q}`)
 const friendTag = (i: number, theirs?: number) => (i === theirs ? ' <em>Friend’s pick</em>' : '')
 
+const label = (p: { kind: Kind; pick: boolean }) => ({
+  give: p.pick ? 'Threw a pick' : 'Lost a fumble', td: 'Gave up a touchdown', miss: 'Missed a field goal', fg: 'Gave up a field goal',
+  stop: 'Came up short on 4th down', sack: 'Took a sack', big: 'Gave up a big play', conv: 'Couldn’t get the stop',
+})[p.kind]
+
 const playQuestion = (q: PlayQ) => `<h2>${q.us} lost ${q.score[1]}-${q.score[0]}</h2>
   <p class="place">${q.at ? 'at' : 'vs.'} ${q.them}, ${q.when}</p>
-  <p>Which play cost the ${q.us} the most?</p>
-  ${q.o.map((p, i) => `<button class="opt play" data-opt="${i}" aria-pressed="false"><small>${quarter(p.q)} ${p.t} · ${margin(p.m)}</small><strong>${p.kind}</strong><span>${esc(p.text)}</span></button>`).join('')}`
+  <p class="lead">Which play dropped their chance to win the most?</p>
+  ${q.o.map((p, i) => `<button class="opt play" data-opt="${i}" aria-pressed="false"><small>${quarter(p.q)} ${p.t} · ${margin(p.m)}</small><strong>${label(p)}</strong><span>${esc(p.text)}</span></button>`).join('')}`
 
 function playReveal(q: PlayQ, choice: number, theirs?: number) {
   return `${explain(q, choice)}
+    <button class="plain" id="box">Box score</button>
     <h3>All six plays</h3>
-    <div class="verdict odds">${q.o.map((p, i) => `<div class="row"><span><b>${quarter(p.q)} ${p.t} ${p.kind}</b>${i === choice ? ' (you)' : ''}${friendTag(i, theirs)}<br><small>${esc(p.text)}</small></span><b>-${Math.round(p.cost * 100)}</b></div>
+    <div class="verdict odds">${q.o.map((p, i) => `<div class="row"><span><b>${quarter(p.q)} ${p.t} ${label(p)}</b>${i === choice ? ' (you)' : ''}${friendTag(i, theirs)}<br><small>${esc(p.text)}</small></span><b>-${Math.round(p.cost * 100)}</b></div>
       <div class="meter"><i class="${i === q.best ? 'best' : ''}" style="width:${Math.min(100, p.cost * 130)}%"></i></div>`).join('')}</div>
-    <p class="soft">The number is how many points of win chance the play cost them.</p>
+    <p class="soft">The number is how many points each play took off their chance to win.</p>
     <details><summary>Where do these numbers come from?</summary>
       <p>Before every snap, a model from nflverse estimates each team's chance to win. It looks at the score, time left, down and distance, field position and timeouts, and compares them with years of past games.</p>
       <p>We take the chance before the play and subtract the chance after it. The biggest drop is the answer.</p>
@@ -191,26 +224,28 @@ function explain(q: PlayQ, choice: number) {
   const score = b.m ? `${b.m > 0 ? 'up' : 'down'} ${Math.abs(b.m)}` : 'tied'
   const snap = b.d ? `${['1st', '2nd', '3rd', '4th'][b.d - 1]} & ${b.n >= b.y ? 'goal' : b.n} at ${side}` : ''
   const setup = `The ${q.us} were ${score} ${b.q > 4 ? 'in overtime' : `with ${b.t} left in ${quarter(b.q)}`}. ${snap ? `${b.ours ? 'They' : `The ${q.them}`} had the ball, ${snap}.` : b.d === 0 ? 'It came on a kickoff.' : ''}`
-  const why: Record<string, string> = {
-    'Turnover': b.back ? 'They lost the ball and gave up a touchdown on the same play, so it hurt them twice.'
-      : b.d && b.y <= 30 ? 'They were already in scoring range, so it cost them the ball and the points they were about to get.'
-      : 'It handed the ball over without making the other team earn it.',
-    'Touchdown allowed': b.m === 0 ? 'It broke a tie.' : b.m > 0 && b.m <= 7 ? 'It wiped out their lead.' : b.m > 7 ? 'It cut into a lead that had felt safe.' : 'They were already behind, and it put them in a deeper hole.',
-    'Missed field goal': b.m === 0 ? 'A make would have put them ahead.' : b.m < 0 && b.m >= -3 ? `A make would have ${b.m === -3 ? 'tied it' : 'put them ahead'}.` : 'They came away with nothing and gave up the ball.',
-    'Field goal allowed': b.m === 0 ? 'It broke a tie.' : b.m > 0 && b.m < 3 ? 'It took away their lead.' : b.m === 3 ? 'It erased their lead.' : 'Those three points changed what they needed.',
-    'Stopped on 4th down': b.y <= 20 ? 'They were close to scoring and came away with nothing.' : 'It gave the ball away right there.',
-    'Sacked': 'It cost them yards and a down when they needed both.',
-    'Big play allowed': b.end <= 10 ? 'It put the other team on the doorstep of a touchdown.' : b.end <= 35 ? 'It put the other team in scoring range in one snap.' : 'It flipped the field in one snap.',
-    'Conversion allowed': 'One stop would have gotten them off the field. Instead the drive kept going.',
+  const spotFor = (y: number) => (y > 50 ? `their own ${100 - y}` : y === 50 ? 'midfield' : `the ${q.us} ${y}`)
+  const why: Record<Kind, string> = {
+    give: b.back ? 'They lost the ball and gave up a touchdown on the same play, so it hurt them twice.'
+      : b.d && b.y <= 30 ? `They were already in scoring range, so it cost them the ball and likely points.`
+      : b.spot ? `It gave the ${q.them} the ball at ${spotFor(b.spot)}${b.spot <= 35 ? ', already in scoring range' : ''}.`
+      : `It handed the ball to the ${q.them}.`,
+    td: b.m === 0 ? 'It broke a tie.' : b.m > 0 && b.m <= 7 ? 'It wiped out their lead.' : b.m > 7 ? 'It cut into a lead that had felt safe.' : 'They were already behind, and it put them in a deeper hole.',
+    miss: b.m === 0 ? 'A make would have put them ahead.' : b.m < 0 && b.m >= -3 ? `A make would have ${b.m === -3 ? 'tied it' : 'put them ahead'}.` : 'They came away with nothing and gave up the ball.',
+    fg: b.m === 0 ? 'It broke a tie.' : b.m > 0 && b.m < 3 ? 'It took away their lead.' : b.m === 3 ? 'It erased their lead.' : 'Those three points changed what they needed.',
+    stop: b.y <= 20 ? 'They were close to scoring and came away with nothing.' : 'It gave the ball away right there.',
+    sack: 'It cost them yards and a down when they needed both.',
+    big: b.end <= 10 ? 'It put the other team on the doorstep of a touchdown.' : b.end <= 35 ? 'It put the other team in scoring range in one snap.' : 'It flipped the field in one snap.',
+    conv: 'One stop would have gotten them off the field. Instead the drive kept going.',
   }
   const clock = late ? ' And there was little time left to make up for it.' : b.q <= 2 ? ' It came early, but it still moved the game more than anything later.' : ''
   const move = (p: PlayQ['o'][number]) => `${pct(p.before)} to ${pct(p.after)}`
-  const trap = choice !== q.best ? `<p><strong>Your pick:</strong> the ${quarter(mine.q)} ${mine.t} play took them from ${move(mine)}. It hurt, but less.</p>`
-    : last !== b ? `<p><strong>Why not the last one?</strong> The ${quarter(last.q)} ${last.t} play only took them from ${move(last)}.</p>` : ''
+  const trap = choice !== q.best ? `<p><strong>Your pick:</strong> the ${quarter(mine.q)} ${mine.t} play dropped it from ${move(mine)}. It hurt, but less.</p>`
+    : last !== b ? `<p><strong>Why not the last one?</strong> The ${quarter(last.q)} ${last.t} play only dropped it from ${move(last)}.</p>` : ''
   return `<section class="why"><h3>Why it's the ${quarter(b.q)} ${b.t} play</h3>
     <div class="swing"><div><span class="big">${pct(b.before)}</span>before</div><div aria-hidden="true" class="big">→</div><div><span class="big L">${pct(b.after)}</span>after</div></div>
-    <p class="soft">Chance the ${q.us} win</p>
-    <p>${setup}</p><p class="theplay">${esc(b.text)}</p><p>${why[b.kind]}${clock}</p>${trap}</section>`
+    <p>This play dropped the ${q.us}${q.us.endsWith('s') ? '’' : '’s'} chance to win from ${pct(b.before)} to ${pct(b.after)}.</p>
+    <p>${setup}</p><p class="theplay">${esc(b.text)}</p><p>${why[b.kind]}${clock}</p>${trap}</section>`.replace(/\b[Tt]he Washington(?! \d)/g, 'Washington').replace(/Washington were/g, 'Washington was')
 }
 
 const downText = (t: Team) => `${['1st', '2nd', '3rd', '4th'][t.d - 1]} & ${t.n >= t.y ? 'goal' : t.n}`
