@@ -63,10 +63,11 @@ function decide(i: number, redo = false) {
   const m = MOMENTS[i], report = scouting(m, teams)
   let choice = '', bet = redo ? 0 : -1
   show(`<div class="bar"><span>${redo ? 'Redo Week' : `Moment ${i + 1} of ${MOMENTS.length}`}</span><span>${m.date}</span></div>
+    <p class="coach">You are<strong>${m.coach}</strong>${m.us} head coach</p>
     ${scoreboard(m)}
     ${situation(m)}
     <h3>${m.title}</h3>
-    <p>You are ${m.coach}. ${m.setup}</p>
+    <p>${m.setup}</p>
     ${report ? `<table class="stats"><tbody>${report.map(r => `<tr><td>${r.label}</td><td>${pct(r.value)}</td></tr>`).join('')}</tbody></table>` : ''}
     ${m.options.map(o => `<button class="opt" data-opt="${o.id}" aria-pressed="false"><strong>${o.label}</strong><span>${o.hint}</span></button>`).join('')}
     ${redo ? '' : `<p><strong>How sure are you?</strong></p><div class="bets">${BETS.map((b, k) =>
