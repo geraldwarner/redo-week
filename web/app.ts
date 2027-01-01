@@ -4,7 +4,7 @@ import type { TeamStats } from '../src/teams.ts'
 import { BETS, TITLES, career, decode, encode, save, scoreOf, seenBefore, nextRound, titleOf, type Mode, type Pick as Guess } from './rating.ts'
 
 type Game = { us: string; them: string; at: boolean; when: string; score: [number, number] }
-type PlayQ = Game & { best: number; o: { q: number; t: string; m: number; kind: string; text: string; before: number; after: number; cost: number }[] }
+type PlayQ = Game & { best: number; o: { q: number; t: string; m: number; kind: string; text: string; before: number; after: number; cost: number; ours: boolean; y: number; d: number; n: number; end: number; back: boolean }[] }
 type Team = Game & { y: number; t: number; d: number; n: number; m: number; to: number; dto: number; p: number; end: string }
 type RedoQ = { best: number; o: Team[] }
 
@@ -164,11 +164,48 @@ const playQuestion = (q: PlayQ) => `<h2>${q.us} lost ${q.score[1]}-${q.score[0]}
   ${q.o.map((p, i) => `<button class="opt play" data-opt="${i}" aria-pressed="false"><small>${quarter(p.q)} ${p.t} · ${margin(p.m)}</small><strong>${p.kind}</strong><span>${esc(p.text)}</span></button>`).join('')}`
 
 function playReveal(q: PlayQ, choice: number, theirs?: number) {
-  const b = q.o[q.best]
-  return `<p>The ${q.us} had a ${pct(b.before)} chance to win before this one and ${pct(b.after)} after it.</p>
+  return `${explain(q, choice)}
+    <h3>All six plays</h3>
     <div class="verdict odds">${q.o.map((p, i) => `<div class="row"><span><b>${quarter(p.q)} ${p.t} ${p.kind}</b>${i === choice ? ' (you)' : ''}${friendTag(i, theirs)}<br><small>${esc(p.text)}</small></span><b>-${Math.round(p.cost * 100)}</b></div>
       <div class="meter"><i class="${i === q.best ? 'best' : ''}" style="width:${Math.min(100, p.cost * 130)}%"></i></div>`).join('')}</div>
-    <p class="soft">The number is how many points of win chance the play cost them.</p>`
+    <p class="soft">The number is how many points of win chance the play cost them.</p>
+    <details><summary>Where do these numbers come from?</summary>
+      <p>Before every snap, a model from nflverse estimates each team's chance to win. It looks at the score, time left, down and distance, field position and timeouts, and compares them with years of past games.</p>
+      <p>We take the chance before the play and subtract the chance after it. The biggest drop is the answer.</p>
+      <p>To keep it fair, we only use a game if one play clearly stands out, and a second model that also knows the point spread has to pick the same play.</p>
+      <p>These are good estimates, not facts. They know the situation, but not who was hurt or who was hot.</p>
+    </details>`
+}
+
+/** Why the answer is the answer, built only from that game's real numbers. */
+function explain(q: PlayQ, choice: number) {
+  const b = q.o[q.best], last = q.o[q.o.length - 1], mine = q.o[choice]
+  const [min] = b.t.split(':').map(Number)
+  const late = b.q > 4 || (b.q === 4 && min < 5)
+  const side = b.y > 50 ? `${b.ours ? 'their own' : `the ${q.them}'${q.them.endsWith('s') ? '' : 's'} own`} ${100 - b.y}` : b.y === 50 ? 'midfield' : `the ${b.ours ? q.them : q.us} ${b.y}`
+  const score = b.m ? `${b.m > 0 ? 'up' : 'down'} ${Math.abs(b.m)}` : 'tied'
+  const snap = b.d ? `${['1st', '2nd', '3rd', '4th'][b.d - 1]} & ${b.n >= b.y ? 'goal' : b.n} at ${side}` : ''
+  const setup = `The ${q.us} were ${score} ${b.q > 4 ? 'in overtime' : `with ${b.t} left in ${quarter(b.q)}`}. ${snap ? `${b.ours ? 'They' : `The ${q.them}`} had the ball, ${snap}.` : 'It came on a kickoff.'}`
+  const why: Record<string, string> = {
+    'Turnover': b.back ? 'They lost the ball and gave up a touchdown on the same play, so it hurt them twice.'
+      : b.d && b.y <= 30 ? 'They were already in scoring range, so it cost them the ball and the points they were about to get.'
+      : 'It handed the ball over without making the other team earn it.',
+    'Touchdown allowed': b.m === 0 ? 'It broke a tie.' : b.m > 0 && b.m <= 7 ? 'It wiped out their lead.' : b.m > 7 ? 'It cut into a lead that had felt safe.' : 'They were already behind, and it put them in a deeper hole.',
+    'Missed field goal': b.m === 0 ? 'A make would have put them ahead.' : b.m < 0 && b.m >= -3 ? `A make would have ${b.m === -3 ? 'tied it' : 'put them ahead'}.` : 'They came away with nothing and gave up the ball.',
+    'Field goal allowed': b.m === 0 ? 'It broke a tie.' : b.m > 0 && b.m < 3 ? 'It took away their lead.' : b.m === 3 ? 'It erased their lead.' : 'Those three points changed what they needed.',
+    'Stopped on 4th down': b.y <= 20 ? 'They were close to scoring and came away with nothing.' : 'It gave the ball away right there.',
+    'Sacked': 'It cost them yards and a down when they needed both.',
+    'Big play allowed': b.end <= 10 ? 'It put the other team on the doorstep of a touchdown.' : b.end <= 35 ? 'It put the other team in scoring range in one snap.' : 'It flipped the field in one snap.',
+    'Conversion allowed': 'One stop would have gotten them off the field. Instead the drive kept going.',
+  }
+  const clock = late ? ' And there was little time left to make up for it.' : b.q <= 2 ? ' It came early, but it still moved the game more than anything later.' : ''
+  const move = (p: PlayQ['o'][number]) => `${pct(p.before)} to ${pct(p.after)}`
+  const trap = choice !== q.best ? `<p><strong>Your pick:</strong> the ${quarter(mine.q)} ${mine.t} play took them from ${move(mine)}. It hurt, but less.</p>`
+    : last !== b ? `<p><strong>Why not the last one?</strong> The ${quarter(last.q)} ${last.t} play only took them from ${move(last)}.</p>` : ''
+  return `<section class="why"><h3>Why it's the ${quarter(b.q)} ${b.t} play</h3>
+    <div class="swing"><div><span class="big">${pct(b.before)}</span>before</div><div aria-hidden="true" class="big">→</div><div><span class="big L">${pct(b.after)}</span>after</div></div>
+    <p class="soft">Chance the ${q.us} win</p>
+    <p>${setup}</p><p class="theplay">${esc(b.text)}</p><p>${why[b.kind]}${clock}</p>${trap}</section>`
 }
 
 const downText = (t: Team) => `${['1st', '2nd', '3rd', '4th'][t.d - 1]} & ${t.n >= t.y ? 'goal' : t.n}`

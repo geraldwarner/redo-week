@@ -159,7 +159,16 @@ function rounds<T extends { g: string }>(qs: { o: T[]; best: T }[], seed: number
 const two = (x: number) => Math.round(x * 100) / 100
 const playOut = rounds(plays, 11).map(round => round.map(q => {
   const { us, them, at, when, score } = info(games.get(q.best.g)!)
-  return { us, them, at, when, score, best: q.o.indexOf(q.best), o: q.o.map(p => ({ q: num(p.r.qtr), t: p.r.time.replace(/^0/, ''), m: p.m, kind: LABEL[p.kind], text: tidy(p.r.desc), before: two(p.before), after: two(Math.max(0, p.before - p.cost)), cost: two(p.cost) })) }
+  return { us, them, at, when, score, best: q.o.indexOf(q.best), o: q.o.map(p => {
+    const before = two(p.before), after = two(Math.max(0, p.before - p.cost))
+    return {
+      q: num(p.r.qtr), t: p.r.time.replace(/^0/, ''), m: p.m, kind: LABEL[p.kind], text: tidy(p.r.desc), before, after, cost: two(before - after),
+      // The spot before the snap: who had it, yards to that team's end zone, down and distance.
+      ours: p.r.posteam === info(games.get(p.g)!).code, y: num(p.r.yardline_100), d: num(p.r.down), n: num(p.r.ydstogo),
+      end: num(p.r.yardline_100) - num(p.r.yards_gained),
+      back: p.kind === 'give' && p.r.touchdown === '1' && p.r.td_team !== p.r.posteam,
+    }
+  }) }
 }))
 const redoOut = rounds(firm, 12).map(round => round.map(q => ({
   best: q.o.indexOf(q.best),
