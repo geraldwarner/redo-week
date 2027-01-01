@@ -34,6 +34,18 @@ const scoreboard = (m        ) => `
     <div class="yards"><div class="ball" id="ball" style="left:${m.ball}%"></div><div class="dir" id="dir">${m.us} drive this way →</div></div>
     <div class="zone"></div></div></div>`
 
+/** The spot you're in, big enough to read at a glance. */
+function situation(m        ) {
+  const lead = m.score[0] - m.score[1]
+  const where = m.ball < 50 ? `your own ${m.ball}` : m.ball === 50 ? 'midfield' : `the ${m.them} ${100 - m.ball}`
+  const [down, place] = m.togo || /&/.test(m.down) ? [m.down, `at ${where}`] : ['You scored', 'Kick it or go for 2?']
+  const ot = m.clock.startsWith('OT ')
+  return `<section class="spot"><h2>${down}</h2><p class="place">${place}</p>
+    <dl><div><dt>${ot ? 'Left in OT' : 'Left in the 4th'}</dt><dd>${m.clock.replace('OT ', '')}</dd></div>
+      <div><dt>Score</dt><dd>${lead ? `${lead > 0 ? 'Up' : 'Down'} ${Math.abs(lead)}` : 'Tied'}</dd></div>
+      <div><dt>Timeouts</dt><dd>${m.outs[0]}<small> you</small> ${m.outs[1]}<small> them</small></dd></div></dl></section>`
+}
+
 function home() {
   show(`<h1>Redo Week</h1>
     <p>Five real NFL moments. You are the coach. Everything before your call really happened, and everything after it is played out with real plays.</p>
@@ -52,9 +64,9 @@ function decide(i        , redo = false) {
   let choice = '', bet = redo ? 0 : -1
   show(`<div class="bar"><span>${redo ? 'Redo Week' : `Moment ${i + 1} of ${MOMENTS.length}`}</span><span>${m.date}</span></div>
     ${scoreboard(m)}
-    <h2>${m.title}</h2>
-    <p>${m.setup}</p>
-    <p class="soft">You are ${m.coach}. Timeouts: you ${m.outs[0]}, ${m.them} ${m.outs[1]}.</p>
+    ${situation(m)}
+    <h3>${m.title}</h3>
+    <p>You are ${m.coach}. ${m.setup}</p>
     ${report ? `<table class="stats"><tbody>${report.map(r => `<tr><td>${r.label}</td><td>${pct(r.value)}</td></tr>`).join('')}</tbody></table>` : ''}
     ${m.options.map(o => `<button class="opt" data-opt="${o.id}" aria-pressed="false"><strong>${o.label}</strong><span>${o.hint}</span></button>`).join('')}
     ${redo ? '' : `<p><strong>How sure are you?</strong></p><div class="bets">${BETS.map((b, k) =>
