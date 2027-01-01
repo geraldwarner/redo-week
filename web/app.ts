@@ -57,6 +57,7 @@ function situation(m: Moment) {
       <div><dt>Timeouts</dt><dd>${m.outs[0]}<small> you</small> ${m.outs[1]}<small> them</small></dd></div></dl></section>`
 }
 
+// Only Find the Play is on the home page. The other two still open from links people already shared.
 const MODES: Record<Mode, { name: string; line: string }> = {
   redo: { name: 'One Redo', line: 'Three teams needed a touchdown and lost. Give one of them another shot.' },
   plays: { name: 'Find the Play', line: 'A real close loss. Which play cost them the most?' },
@@ -70,9 +71,11 @@ function home() {
   show(`<h1>Redo Week</h1>
     <p>Real NFL heartbreakers. Find out who actually knows ball.</p>
     ${me ? `<section class="rating"><div class="big num">${me.rating}</div><div><div class="big">${titleOf(me.rating)}</div><span class="soft">Ball Knowledge, last ${me.rounds === 1 ? 'round' : `${me.rounds} rounds`}</span></div></section>` : ''}
-    ${(Object.keys(MODES) as Mode[]).map(k => `<button class="opt mode" data-mode="${k}"><strong>${MODES[k].name}</strong><span>${MODES[k].line}</span></button>`).join('')}
+    <h2>${MODES.plays.name}</h2>
+    <p>${MODES.plays.line} Five games a round.</p>
+    <button class="go" id="play">${me ? 'Play the next round' : 'Play'}</button>
     <p class="soft">${me ? '' : 'Finish a round to get your Ball Knowledge rating. '}Your rating only counts your picks and how sure you were, never luck.</p>`)
-  on('[data-mode]', el => open(el.dataset.mode as Mode))
+  on('#play', () => void open('plays'))
 }
 
 /** Loads what a mode needs, then starts it. */

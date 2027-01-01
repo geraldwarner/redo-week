@@ -1,10 +1,10 @@
 # Redo Week
 
-Real NFL heartbreakers, in three modes that feed one Ball Knowledge rating.
+Real NFL heartbreakers. **Find the Play:** a real close loss, six plays. Which one cost them the
+most? Your picks feed a Ball Knowledge rating, and you can challenge a friend to the same round.
 
-- **One Redo:** three teams needed a touchdown late and lost. Who had the best shot?
-- **Find the Play:** a real close loss. Which play cost them the most?
-- **Coaching Calls:** five famous decisions, then pick one game to play again.
+Two earlier modes, One Redo and Coaching Calls, are off the home page but still open from shared
+links (`?mode=redo&round=1`, `?mode=calls`).
 
 Play it: https://geraldwarner.github.io/redo-week/
 

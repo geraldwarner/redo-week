@@ -1,7 +1,7 @@
-import { Sim, rng, spot,                          } from './engine.js?v=575375e0b5'
-import { MOMENTS, playOut, scouting, table,             } from './moments.js?v=575375e0b5'
+import { Sim, rng, spot,                          } from './engine.js?v=6ecdfa04e4'
+import { MOMENTS, playOut, scouting, table,             } from './moments.js?v=6ecdfa04e4'
                                                 
-import { BETS, TITLES, career, decode, encode, save, scoreOf, seenBefore, nextRound, titleOf,                               } from './rating.js?v=575375e0b5'
+import { BETS, TITLES, career, decode, encode, save, scoreOf, seenBefore, nextRound, titleOf,                               } from './rating.js?v=6ecdfa04e4'
 
                                                                                             
                                                                                                                                                                                                                                    
@@ -12,7 +12,7 @@ import { BETS, TITLES, career, decode, encode, save, scoreOf, seenBefore, nextRo
                                                                                                                                
 
 // Filled in by build-web.ts, so a phone never pairs new code with old cached data.
-const VERSION = '575375e0b5'
+const VERSION = '6ecdfa04e4'
 const app = document.getElementById('app') 
 // Options within two points are closer than the data can tell apart.
 const TOSS_UP = 0.02
@@ -57,6 +57,7 @@ function situation(m        ) {
       <div><dt>Timeouts</dt><dd>${m.outs[0]}<small> you</small> ${m.outs[1]}<small> them</small></dd></div></dl></section>`
 }
 
+// Only Find the Play is on the home page. The other two still open from links people already shared.
 const MODES                                               = {
   redo: { name: 'One Redo', line: 'Three teams needed a touchdown and lost. Give one of them another shot.' },
   plays: { name: 'Find the Play', line: 'A real close loss. Which play cost them the most?' },
@@ -70,9 +71,11 @@ function home() {
   show(`<h1>Redo Week</h1>
     <p>Real NFL heartbreakers. Find out who actually knows ball.</p>
     ${me ? `<section class="rating"><div class="big num">${me.rating}</div><div><div class="big">${titleOf(me.rating)}</div><span class="soft">Ball Knowledge, last ${me.rounds === 1 ? 'round' : `${me.rounds} rounds`}</span></div></section>` : ''}
-    ${(Object.keys(MODES)          ).map(k => `<button class="opt mode" data-mode="${k}"><strong>${MODES[k].name}</strong><span>${MODES[k].line}</span></button>`).join('')}
+    <h2>${MODES.plays.name}</h2>
+    <p>${MODES.plays.line} Five games a round.</p>
+    <button class="go" id="play">${me ? 'Play the next round' : 'Play'}</button>
     <p class="soft">${me ? '' : 'Finish a round to get your Ball Knowledge rating. '}Your rating only counts your picks and how sure you were, never luck.</p>`)
-  on('[data-mode]', el => open(el.dataset.mode        ))
+  on('#play', () => void open('plays'))
 }
 
 /** Loads what a mode needs, then starts it. */
