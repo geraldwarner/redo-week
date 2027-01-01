@@ -11,6 +11,8 @@ type RedoQ = { best: number; o: Team[] }
 type Odds = Record<string, { odds: Record<string, number>; convert: number | null }>
 type Call = { choice: string; bet: number; points: number; kind: 'right' | 'toss' | 'wrong'; result: number; redone?: boolean }
 
+// Filled in by build-web.ts, so a phone never pairs new code with old cached data.
+const VERSION = 'dev'
 const app = document.getElementById('app')!
 // Options within two points are closer than the data can tell apart.
 const TOSS_UP = 0.02
@@ -185,7 +187,7 @@ function explain(q: PlayQ, choice: number) {
   const side = b.y > 50 ? `${b.ours ? 'their own' : `the ${q.them}'${q.them.endsWith('s') ? '' : 's'} own`} ${100 - b.y}` : b.y === 50 ? 'midfield' : `the ${b.ours ? q.them : q.us} ${b.y}`
   const score = b.m ? `${b.m > 0 ? 'up' : 'down'} ${Math.abs(b.m)}` : 'tied'
   const snap = b.d ? `${['1st', '2nd', '3rd', '4th'][b.d - 1]} & ${b.n >= b.y ? 'goal' : b.n} at ${side}` : ''
-  const setup = `The ${q.us} were ${score} ${b.q > 4 ? 'in overtime' : `with ${b.t} left in ${quarter(b.q)}`}. ${snap ? `${b.ours ? 'They' : `The ${q.them}`} had the ball, ${snap}.` : 'It came on a kickoff.'}`
+  const setup = `The ${q.us} were ${score} ${b.q > 4 ? 'in overtime' : `with ${b.t} left in ${quarter(b.q)}`}. ${snap ? `${b.ours ? 'They' : `The ${q.them}`} had the ball, ${snap}.` : b.d === 0 ? 'It came on a kickoff.' : ''}`
   const why: Record<string, string> = {
     'Turnover': b.back ? 'They lost the ball and gave up a touchdown on the same play, so it hurt them twice.'
       : b.d && b.y <= 30 ? 'They were already in scoring range, so it cost them the ball and the points they were about to get.'
@@ -409,7 +411,7 @@ function final() {
 }
 
 async function get(f: string) {
-  const res = await fetch(`data/${f}.json`)
+  const res = await fetch(`data/${f}.json?v=${VERSION}`)
   if (!res.ok) throw new Error(`${f}: ${res.status}`)
   return res.json()
 }

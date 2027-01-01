@@ -1,7 +1,7 @@
 // The five moments. Game states come from the official play-by-play.
 // Team 0 is always the team you coach.
-import { Sim, describe,                                                                     } from './engine.js'
-import { edge, rate, strength,                } from './teams.js'
+import { Sim, describe,                                                                     } from './engine.js?v=575375e0b5'
+import { edge, rate, strength,                } from './teams.js?v=575375e0b5'
 
                                                          
                                                                     
